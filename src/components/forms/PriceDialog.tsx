@@ -12,16 +12,17 @@ import { ars, formatDate, formatMoneyInput, parseMoney, pct, todayISO } from '..
 import { handleSubmitError, validate } from '../../lib/validation.ts';
 import { cn } from '../../lib/cn.ts';
 import { priceTrend } from '../../../shared/calc.ts';
-import { priceInput, type PendingItem } from '../../../shared/schemas.ts';
+import { priceInput, type Equipment } from '../../../shared/schemas.ts';
 
-/** Historial de precios de un pendiente + registro de nuevas cotizaciones. */
-export function PriceDialog({ pendingId, onClose }: { pendingId: string | null; onClose: () => void }) {
+/** Historial de precios de un equipo + registro de nuevas cotizaciones. */
+export function PriceDialog({ equipmentId, onClose }: { equipmentId: string | null; onClose: () => void }) {
   const { data, refresh } = useData();
   const toast = useToast();
   const confirm = useConfirm();
   const [saving, setSaving] = useState(false);
-  const pending: PendingItem | undefined = data.pending.find((p) => p.id === pendingId);
-  const trend = useMemo(() => priceTrend(pendingId ?? '', data.priceHistory), [pendingId, data.priceHistory]);
+  const pending: Equipment | undefined = data.equipment.find((p) => p.id === equipmentId);
+  const pendingId = equipmentId;
+  const trend = useMemo(() => priceTrend(equipmentId ?? '', data.priceHistory), [equipmentId, data.priceHistory]);
 
   const { values, set, setValues, errors, setErrors } = useFormState({
     price: '',
@@ -32,7 +33,7 @@ export function PriceDialog({ pendingId, onClose }: { pendingId: string | null; 
 
   useEffect(() => {
     if (pending) {
-      setValues({ price: formatMoneyInput(pending.estimatedUnitPrice), date: todayISO(), note: '', updateEstimate: pending.status === 'pendiente' });
+      setValues({ price: formatMoneyInput(pending.price), date: todayISO(), note: '', updateEstimate: !pending.owned });
       setErrors({});
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -158,7 +159,7 @@ export function PriceDialog({ pendingId, onClose }: { pendingId: string | null; 
             </Field>
           </div>
           <div className="flex flex-wrap items-center justify-between gap-3">
-            {pending.status === 'pendiente' ? (
+            {!pending.owned ? (
               <Switch checked={values.updateEstimate} onChange={(v) => set('updateEstimate', v)} label="Actualizar el precio estimado" />
             ) : (
               <span />

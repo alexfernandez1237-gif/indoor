@@ -2,8 +2,12 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import {
+  CircleCheck,
+  CircleDashed,
   CornerDownLeft,
   FolderKanban,
+  Rocket,
+  Sprout,
   History,
   LayoutDashboard,
   Package,
@@ -20,8 +24,7 @@ import {
 import { useData } from '../../store/DataProvider.tsx';
 import { ars, matches } from '../../lib/format.ts';
 import { cn } from '../../lib/cn.ts';
-import { itemTotal, pendingTotal } from '../../../shared/calc.ts';
-import { PENDING_STATUS_LABELS } from '../../../shared/schemas.ts';
+import { active as activeEquipment, lineTotal } from '../../../shared/calc.ts';
 
 interface Result {
   id: string;
@@ -61,8 +64,10 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
     const q = query.trim();
     const nav: Result[] = [
       { id: 'nav-dash', group: 'Ir a', title: 'Dashboard', icon: LayoutDashboard, run: () => go('/') },
-      { id: 'nav-items', group: 'Ir a', title: 'Mi equipamiento', icon: Package, run: () => go('/equipamiento') },
-      { id: 'nav-pending', group: 'Ir a', title: 'Pendientes de compra', icon: ShoppingCart, run: () => go('/pendientes') },
+      { id: 'nav-items', group: 'Ir a', title: 'Equipamiento', icon: Package, run: () => go('/equipamiento') },
+      { id: 'nav-missing', group: 'Ir a', title: 'Lo que me falta', icon: ShoppingCart, run: () => go('/equipamiento?tab=falta') },
+      { id: 'nav-upgrades', group: 'Ir a', title: 'Metas de upgrade', icon: Rocket, run: () => go('/equipamiento?tab=upgrades') },
+      { id: 'nav-production', group: 'Ir a', title: 'Producción por tanda', icon: Sprout, run: () => go('/produccion') },
       { id: 'nav-budget', group: 'Ir a', title: 'Presupuesto', icon: Wallet, run: () => go('/presupuesto') },
       { id: 'nav-history', group: 'Ir a', title: 'Historial de compras', icon: History, run: () => go('/historial') },
       { id: 'nav-projects', group: 'Ir a', title: 'Proyectos', icon: FolderKanban, run: () => go('/proyectos') },
@@ -71,7 +76,8 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
       { id: 'nav-notes', group: 'Ir a', title: 'Notas', icon: StickyNote, run: () => go('/notas') },
       { id: 'nav-settings', group: 'Ir a', title: 'Ajustes y copias de seguridad', icon: Settings, run: () => go('/ajustes') },
       { id: 'new-item', group: 'Acciones', title: 'Agregar equipo', icon: Plus, run: () => go('/equipamiento?new=1') },
-      { id: 'new-pending', group: 'Acciones', title: 'Agregar pendiente', icon: Plus, run: () => go('/pendientes?new=1') },
+      { id: 'new-upgrade', group: 'Acciones', title: 'Nueva meta de upgrade', icon: Plus, run: () => go('/equipamiento?tab=upgrades&new=upgrade') },
+      { id: 'new-batch', group: 'Acciones', title: 'Calcular una tanda', icon: Plus, run: () => go('/produccion/nueva') },
       { id: 'new-expense', group: 'Acciones', title: 'Registrar gasto', icon: Plus, run: () => go('/presupuesto?new=1') },
       { id: 'new-note', group: 'Acciones', title: 'Nueva nota', icon: Plus, run: () => go('/notas?new=1') },
     ];
@@ -81,31 +87,43 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
     const push = (list: Result[]) => out.push(...list.slice(0, MAX_PER_GROUP));
 
     push(
-      data.items
-        .filter((i) => matches(q, i.name, i.brand, i.model, i.location, i.notes, categoryById.get(i.categoryId)?.name))
+      activeEquipment(data.equipment)
+        .filter((i) =>
+          matches(q, i.name, i.detail, i.notes, categoryById.get(i.categoryId)?.name, i.supplierId ? supplierById.get(i.supplierId)?.name : ''),
+        )
         .map((i) => ({
           id: `i-${i.id}`,
-          group: 'Mi equipamiento',
+          group: 'Equipamiento',
           title: i.name,
-          subtitle: [i.brand, i.model, projectById.get(i.projectId)?.name].filter(Boolean).join(' · '),
-          meta: ars(itemTotal(i)),
-          icon: Package,
+          subtitle: [i.owned ? 'Lo tengo' : 'Me falta', i.detail, projectById.get(i.projectId)?.name].filter(Boolean).join(' · '),
+          meta: i.price > 0 ? ars(lineTotal(i)) : undefined,
+          icon: i.owned ? CircleCheck : CircleDashed,
           run: () => go(`/equipamiento?open=${i.id}`, i.projectId),
         })),
     );
     push(
-      data.pending
-        .filter((p) =>
-          matches(q, p.name, p.description, p.notes, categoryById.get(p.categoryId)?.name, p.supplierId ? supplierById.get(p.supplierId)?.name : ''),
-        )
-        .map((p) => ({
-          id: `p-${p.id}`,
-          group: 'Pendientes',
-          title: p.name,
-          subtitle: [PENDING_STATUS_LABELS[p.status], projectById.get(p.projectId)?.name].filter(Boolean).join(' · '),
-          meta: ars(pendingTotal(p)),
-          icon: ShoppingCart,
-          run: () => go(`/pendientes?open=${p.id}`, p.projectId),
+      data.upgrades
+        .filter((u) => !u.done && matches(q, u.name, u.detail, u.notes))
+        .map((u) => ({
+          id: `u-${u.id}`,
+          group: 'Metas de upgrade',
+          title: u.name,
+          subtitle: data.equipment.find((e) => e.id === u.equipmentId)?.name,
+          meta: u.price > 0 ? ars(u.price) : undefined,
+          icon: Rocket,
+          run: () => go(`/equipamiento?open=${u.id}`),
+        })),
+    );
+    push(
+      data.batches
+        .filter((b) => matches(q, b.name, b.notes))
+        .map((b) => ({
+          id: `b-${b.id}`,
+          group: 'Producción',
+          title: b.name,
+          subtitle: `${b.durationWeeks} semanas`,
+          icon: Sprout,
+          run: () => go(`/produccion/${b.id}`),
         })),
     );
     push(

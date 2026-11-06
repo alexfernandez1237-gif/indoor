@@ -73,7 +73,7 @@ export function Projects() {
 
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
         {cards.map(({ project: p, stats: s }) => {
-          const records = s.inventoryCount + s.pendingCount + s.boughtFromListCount + s.discardedCount;
+          const records = s.totalRegistered;
           return (
             <Card key={p.id} className={cn('group flex flex-col overflow-hidden transition-colors hover:border-line-strong', scope === p.id && 'border-accent/50')}>
               <div className="h-1 w-full" style={{ background: p.color }} />
@@ -105,12 +105,12 @@ export function Projects() {
 
                 <dl className="mt-5 grid grid-cols-2 gap-x-4 gap-y-3 text-xs">
                   <div>
-                    <dt className="text-fg-3">Equipos</dt>
-                    <dd className="tabular mt-0.5 text-sm text-fg">{s.inventoryCount}</dd>
+                    <dt className="text-fg-3">Lo tengo</dt>
+                    <dd className="tabular mt-0.5 text-sm text-fg">{s.ownedCount}</dd>
                   </div>
                   <div>
-                    <dt className="text-fg-3">Pendientes</dt>
-                    <dd className="tabular mt-0.5 text-sm text-fg">{s.pendingCount}</dd>
+                    <dt className="text-fg-3">Me falta</dt>
+                    <dd className="tabular mt-0.5 text-sm text-fg">{s.missingCount}</dd>
                   </div>
                   <div>
                     <dt className="text-fg-3">Invertido</dt>

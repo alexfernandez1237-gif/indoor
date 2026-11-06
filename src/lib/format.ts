@@ -15,10 +15,11 @@ const compactFormatter = new Intl.NumberFormat('es-AR', { notation: 'compact', m
 const pctFormatter = new Intl.NumberFormat('es-AR', { style: 'percent', maximumFractionDigits: 0 });
 const pct1Formatter = new Intl.NumberFormat('es-AR', { style: 'percent', maximumFractionDigits: 1 });
 
-/** Formatea pesos argentinos: $ 1.234.567 (o con centavos si los hay). */
+/** Formatea pesos argentinos: $ 1.234.567 (con centavos sólo en montos chicos). */
 export function ars(value: number | null | undefined): string {
   const n = value ?? 0;
-  return (Number.isInteger(Math.round(n * 100) / 100) ? arsFormatter : arsCentsFormatter).format(n);
+  if (Math.abs(n) >= 100 || Number.isInteger(Math.round(n * 100) / 100)) return arsFormatter.format(Math.round(n));
+  return arsCentsFormatter.format(n);
 }
 
 /** $ 1,2 M — para ejes de gráficos y espacios reducidos. */

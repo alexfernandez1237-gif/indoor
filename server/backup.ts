@@ -2,7 +2,7 @@ import { mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSy
 import { join } from 'node:path';
 import { type DB, seedDefaults, transaction } from './db.ts';
 import { TABLES, insertRow, listFullRows } from './repo.ts';
-import { BACKUP_APP_ID, BACKUP_VERSION, backupSchema, type BackupFile } from '../shared/schemas.ts';
+import { BACKUP_APP_ID, BACKUP_VERSION, backupSchema, upgradeBackupFormat, type BackupFile } from '../shared/schemas.ts';
 
 export function exportBackup(db: DB): BackupFile {
   return {
@@ -13,31 +13,43 @@ export function exportBackup(db: DB): BackupFile {
       projects: listFullRows(db, TABLES.projects),
       categories: listFullRows(db, TABLES.categories),
       suppliers: listFullRows(db, TABLES.suppliers),
-      items: listFullRows(db, TABLES.items),
-      pending: listFullRows(db, TABLES.pending),
+      equipment: listFullRows(db, TABLES.equipment),
+      upgrades: listFullRows(db, TABLES.upgrades),
       expenses: listFullRows(db, TABLES.expenses),
       priceHistory: listFullRows(db, TABLES.priceHistory),
       notes: listFullRows(db, TABLES.notes),
+      batches: listFullRows(db, TABLES.batches),
     },
   };
 }
 
 /** Orden de borrado (hijos primero) e inserción (padres primero). */
-const INSERT_ORDER = ['projects', 'categories', 'suppliers', 'items', 'pending', 'expenses', 'priceHistory', 'notes'] as const;
+const INSERT_ORDER = [
+  'projects',
+  'categories',
+  'suppliers',
+  'equipment',
+  'upgrades',
+  'expenses',
+  'priceHistory',
+  'notes',
+  'batches',
+] as const;
 
 export function wipeAll(db: DB) {
   for (const name of [...INSERT_ORDER].reverse()) db.exec(`DELETE FROM ${TABLES[name].table}`);
 }
 
-/** Valida y reemplaza todos los datos. Lanza ZodError si el archivo es inválido. */
+/** Valida y reemplaza todos los datos (acepta copias v1 y v2). Lanza ZodError si el archivo es inválido. */
 export function restoreBackup(db: DB, raw: unknown) {
-  const file = backupSchema.parse(raw);
+  const file = backupSchema.parse(upgradeBackupFormat(raw));
   transaction(db, () => {
     wipeAll(db);
     for (const name of INSERT_ORDER) {
       for (const row of file.data[name]) insertRow(db, TABLES[name], row as Record<string, unknown>);
+      // Garantiza categorías predeterminadas (y un proyecto) antes de insertar el equipamiento.
+      if (name === 'categories') seedDefaults(db);
     }
-    seedDefaults(db);
   });
   return file;
 }

@@ -8,19 +8,21 @@ import { TABLES, deleteRow, exists, getRow, insertRow, loadState, updateRow, typ
 import { Snapshots, exportBackup, restoreBackup, wipeAll } from './backup.ts';
 import {
   FALLBACK_CATEGORY_ID,
+  batchInput,
   categoryInput,
+  completeUpgradeInput,
+  equipmentInput,
   expenseInput,
-  itemInput,
   noteInput,
-  pendingInput,
   priceInput,
   projectInput,
-  purchaseInput,
   supplierInput,
+  upgradeInput,
+  type Batch,
   type Category,
-  type InventoryItem,
-  type PendingItem,
+  type Equipment,
   type Project,
+  type Upgrade,
 } from '../shared/schemas.ts';
 
 export class HttpError extends Error {
@@ -100,8 +102,8 @@ export function createApp({ db, backupsDir, staticDir }: AppOptions) {
     return schema.parse({ ...existing, ...patch });
   }
 
-  function addPriceEntry(pendingId: string, price: number, date: string, note: string) {
-    insertRow(db, TABLES.priceHistory, { id: newId('prc'), pendingId, price, date, note, createdAt: nowIso() });
+  function addPriceEntry(equipmentId: string, price: number, date: string, note: string) {
+    insertRow(db, TABLES.priceHistory, { id: newId('prc'), equipmentId, price, date, note, createdAt: nowIso() });
   }
 
   /* -------------------------------------------------------------- */
@@ -169,8 +171,7 @@ export function createApp({ db, backupsDir, staticDir }: AppOptions) {
     const existing = requireRow<Category>(TABLES.categories, req.params.id, 'La categoría');
     if (existing.isDefault) throw new HttpError(400, 'Las categorías predeterminadas no se pueden eliminar');
     transaction(db, () => {
-      db.prepare('UPDATE items SET categoryId = ? WHERE categoryId = ?').run(FALLBACK_CATEGORY_ID, existing.id);
-      db.prepare('UPDATE pending SET categoryId = ? WHERE categoryId = ?').run(FALLBACK_CATEGORY_ID, existing.id);
+      db.prepare('UPDATE equipment SET categoryId = ? WHERE categoryId = ?').run(FALLBACK_CATEGORY_ID, existing.id);
       deleteRow(db, TABLES.categories, existing.id);
     });
     res.status(204).end();
@@ -204,56 +205,85 @@ export function createApp({ db, backupsDir, staticDir }: AppOptions) {
   });
 
   /* -------------------------------------------------------------- */
-  /* Inventario (Mi equipamiento)                                    */
+  /* Equipamiento (lo tengo / me falta)                              */
   /* -------------------------------------------------------------- */
 
-  app.post('/api/items', (req, res) => {
-    const data = itemInput.parse(req.body);
+  app.post('/api/equipment', (req, res) => {
+    const data = equipmentInput.parse(req.body);
     checkCommonRefs(data);
-    if (data.pendingId && !exists(db, TABLES.pending, data.pendingId)) data.pendingId = null;
     const now = nowIso();
-    const row = { id: newId('itm'), ...data, photo: data.photo ?? null, createdAt: now, updatedAt: now };
-    insertRow(db, TABLES.items, row);
-    res.status(201).json(getRow(db, TABLES.items, row.id));
+    const row = {
+      id: newId('eq'),
+      ...data,
+      acquiredAt: data.owned ? (data.acquiredAt ?? today(req)) : data.acquiredAt,
+      photo: data.photo ?? null,
+      retired: false,
+      createdAt: now,
+      updatedAt: now,
+    };
+    transaction(db, () => {
+      insertRow(db, TABLES.equipment, row);
+      if (!data.owned && data.price > 0) addPriceEntry(row.id, data.price, today(req), 'Precio inicial');
+    });
+    res.status(201).json(getRow(db, TABLES.equipment, row.id));
   });
 
-  app.put('/api/items/:id', (req, res) => {
-    const existing = requireRow<InventoryItem>(TABLES.items, req.params.id, 'El equipo');
+  app.put('/api/equipment/:id', (req, res) => {
+    const existing = requireRow<Equipment>(TABLES.equipment, req.params.id, 'El equipo');
     const { hasPhoto: _ignored, ...base } = existing;
-    const data = mergeAndParse(itemInput, { ...base, photo: undefined }, req.body);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const data = mergeAndParse(equipmentInput, { ...base, photo: undefined }, body);
     checkCommonRefs(data);
-    // photo: undefined = mantener la actual · null = quitarla · string = reemplazarla
-    updateRow(db, TABLES.items, existing.id, { ...data, updatedAt: nowIso() });
-    res.json(getRow(db, TABLES.items, existing.id));
+    // Al marcarlo como conseguido se registra la fecha; al desmarcarlo se limpia.
+    let acquiredAt = data.acquiredAt;
+    if (data.owned && !existing.owned && !('acquiredAt' in body)) acquiredAt = today(req);
+    if (!data.owned && existing.owned && !('acquiredAt' in body)) acquiredAt = null;
+    transaction(db, () => {
+      // photo: undefined = mantener · null = quitar · string = reemplazar
+      updateRow(db, TABLES.equipment, existing.id, { ...data, acquiredAt, updatedAt: nowIso() });
+      if (acquiredAt === null) db.prepare('UPDATE equipment SET acquiredAt = NULL WHERE id = ?').run(existing.id);
+      if (!data.owned && data.price !== existing.price) {
+        addPriceEntry(existing.id, data.price, today(req), 'Actualización del precio');
+      }
+    });
+    res.json(getRow(db, TABLES.equipment, existing.id));
   });
 
-  app.post('/api/items/:id/duplicate', (req, res) => {
-    const original = getRow<Record<string, unknown>>(db, TABLES.items, req.params.id, true);
+  app.post('/api/equipment/:id/duplicate', (req, res) => {
+    const original = getRow<Record<string, unknown>>(db, TABLES.equipment, req.params.id, true);
     if (!original) throw notFound('El equipo');
     const now = nowIso();
     const copy = {
       ...original,
-      id: newId('itm'),
+      id: newId('eq'),
       name: `${String(original.name)} (copia)`.slice(0, 120),
-      pendingId: null,
+      retired: false,
       createdAt: now,
       updatedAt: now,
     };
-    insertRow(db, TABLES.items, copy);
-    res.status(201).json(getRow(db, TABLES.items, copy.id));
+    insertRow(db, TABLES.equipment, copy);
+    res.status(201).json(getRow(db, TABLES.equipment, copy.id));
   });
 
-  app.delete('/api/items/:id', (req, res) => {
-    requireRow(TABLES.items, req.params.id, 'El equipo');
+  app.delete('/api/equipment/:id', (req, res) => {
+    requireRow(TABLES.equipment, req.params.id, 'El equipo');
     transaction(db, () => {
-      db.prepare('UPDATE pending SET inventoryItemId = NULL WHERE inventoryItemId = ?').run(req.params.id);
-      deleteRow(db, TABLES.items, req.params.id);
+      // Si era el resultado de un upgrade, se deshace: el equipo anterior vuelve a estar activo.
+      const origin = db.prepare('SELECT id, equipmentId FROM upgrades WHERE resultEquipmentId = ?').all(req.params.id) as {
+        id: string;
+        equipmentId: string;
+      }[];
+      for (const u of origin) {
+        db.prepare('UPDATE equipment SET retired = 0 WHERE id = ?').run(u.equipmentId);
+        db.prepare('UPDATE upgrades SET done = 0, doneAt = NULL, resultEquipmentId = NULL, updatedAt = ? WHERE id = ?').run(nowIso(), u.id);
+      }
+      deleteRow(db, TABLES.equipment, req.params.id);
     });
     res.status(204).end();
   });
 
-  app.get('/api/items/:id/photo', (req, res) => {
-    const row = db.prepare('SELECT photo FROM items WHERE id = ?').get(req.params.id) as { photo: string | null } | undefined;
+  app.get('/api/equipment/:id/photo', (req, res) => {
+    const row = db.prepare('SELECT photo FROM equipment WHERE id = ?').get(req.params.id) as { photo: string | null } | undefined;
     if (!row?.photo) throw notFound('La foto');
     const match = /^data:(image\/[a-z]+);base64,(.*)$/s.exec(row.photo);
     if (!match) throw notFound('La foto');
@@ -262,170 +292,147 @@ export function createApp({ db, backupsDir, staticDir }: AppOptions) {
     res.send(Buffer.from(match[2], 'base64'));
   });
 
-  /* -------------------------------------------------------------- */
-  /* Lista de pendientes                                             */
-  /* -------------------------------------------------------------- */
-
-  app.post('/api/pending', (req, res) => {
-    const data = pendingInput.parse(req.body);
-    checkCommonRefs(data);
-    if (data.status === 'comprado') {
-      throw new HttpError(400, 'Usá "Marcar como comprado" para registrar una compra', {
-        status: 'No se puede crear directamente como comprado',
-      });
-    }
-    const now = nowIso();
-    const row = {
-      id: newId('pnd'),
-      ...data,
-      actualUnitPrice: null,
-      purchasedAt: null,
-      inventoryItemId: null,
-      createdAt: now,
-      updatedAt: now,
-    };
-    transaction(db, () => {
-      insertRow(db, TABLES.pending, row);
-      if (data.estimatedUnitPrice > 0) addPriceEntry(row.id, data.estimatedUnitPrice, today(req), 'Precio inicial');
-    });
-    res.status(201).json(getRow(db, TABLES.pending, row.id));
-  });
-
-  app.put('/api/pending/:id', (req, res) => {
-    const existing = requireRow<PendingItem>(TABLES.pending, req.params.id, 'El pendiente');
-    const data = mergeAndParse(pendingInput, { ...existing }, req.body);
-    checkCommonRefs(data);
-    if (existing.status === 'comprado' && data.status !== 'comprado') {
-      throw new HttpError(400, 'Para volver a pendiente usá "Revertir compra"', { status: 'Usá "Revertir compra"' });
-    }
-    if (existing.status !== 'comprado' && data.status === 'comprado') {
-      throw new HttpError(400, 'Usá "Marcar como comprado" para registrar la compra', {
-        status: 'Usá "Marcar como comprado"',
-      });
-    }
-    transaction(db, () => {
-      updateRow(db, TABLES.pending, existing.id, { ...data, updatedAt: nowIso() });
-      if (data.estimatedUnitPrice !== existing.estimatedUnitPrice && data.status !== 'comprado') {
-        addPriceEntry(existing.id, data.estimatedUnitPrice, today(req), 'Actualización del precio estimado');
-      }
-    });
-    res.json(getRow(db, TABLES.pending, existing.id));
-  });
-
-  app.delete('/api/pending/:id', (req, res) => {
-    requireRow(TABLES.pending, req.params.id, 'El pendiente');
-    transaction(db, () => {
-      db.prepare('UPDATE items SET pendingId = NULL WHERE pendingId = ?').run(req.params.id);
-      deleteRow(db, TABLES.pending, req.params.id);
-    });
-    res.status(204).end();
-  });
-
-  /** Marca un pendiente como comprado y lo transfiere al inventario. */
-  app.post('/api/pending/:id/purchase', (req, res) => {
-    const p = requireRow<PendingItem>(TABLES.pending, req.params.id, 'El pendiente');
-    if (p.status !== 'pendiente') throw new HttpError(400, 'Sólo se pueden comprar elementos pendientes');
-    const data = purchaseInput.parse(req.body);
-    checkCommonRefs({ supplierId: data.supplierId });
-    const now = nowIso();
-    const supplierId = data.supplierId ?? p.supplierId;
-    const result = transaction(db, () => {
-      const itemId = newId('itm');
-      insertRow(db, TABLES.items, {
-        id: itemId,
-        projectId: p.projectId,
-        categoryId: p.categoryId,
-        name: p.name,
-        brand: data.brand,
-        model: data.model,
-        quantity: data.quantity,
-        unitPrice: data.unitPrice,
-        acquiredAt: data.date,
-        condition: data.condition,
-        location: data.location,
-        photo: null,
-        notes: [p.description, data.notes].filter(Boolean).join('\n\n'),
-        supplierId,
-        countsAsPurchase: true,
-        pendingId: p.id,
-        createdAt: now,
-        updatedAt: now,
-      });
-
-      let remainderId: string | null = null;
-      if (data.quantity < p.quantity && data.keepRemaining) {
-        remainderId = newId('pnd');
-        insertRow(db, TABLES.pending, {
-          ...p,
-          id: remainderId,
-          quantity: p.quantity - data.quantity,
-          status: 'pendiente',
-          actualUnitPrice: null,
-          purchasedAt: null,
-          inventoryItemId: null,
-          createdAt: now,
-          updatedAt: now,
-        });
-        if (p.estimatedUnitPrice > 0) addPriceEntry(remainderId, p.estimatedUnitPrice, data.date, 'Unidades restantes');
-      }
-
-      updateRow(db, TABLES.pending, p.id, {
-        status: 'comprado',
-        quantity: data.quantity,
-        actualUnitPrice: data.unitPrice,
-        purchasedAt: data.date,
-        inventoryItemId: itemId,
-        supplierId,
-        updatedAt: now,
-      });
-      addPriceEntry(p.id, data.unitPrice, data.date, 'Precio real de compra');
-      return { itemId, remainderId };
-    });
-    res.status(201).json({
-      pending: getRow(db, TABLES.pending, p.id),
-      item: getRow(db, TABLES.items, result.itemId),
-      remainder: result.remainderId ? getRow(db, TABLES.pending, result.remainderId) : null,
-    });
-  });
-
-  /** Revierte una compra: elimina el equipo creado y vuelve el elemento a pendiente. */
-  app.post('/api/pending/:id/revert', (req, res) => {
-    const p = requireRow<PendingItem>(TABLES.pending, req.params.id, 'El pendiente');
-    if (p.status !== 'comprado') throw new HttpError(400, 'El elemento no está marcado como comprado');
-    const removeItem = (req.body as { removeItem?: unknown } | undefined)?.removeItem !== false;
-    transaction(db, () => {
-      if (removeItem && p.inventoryItemId) {
-        db.prepare('DELETE FROM items WHERE id = ? AND pendingId = ?').run(p.inventoryItemId, p.id);
-      } else if (p.inventoryItemId) {
-        db.prepare('UPDATE items SET pendingId = NULL WHERE id = ?').run(p.inventoryItemId);
-      }
-      updateRow(db, TABLES.pending, p.id, {
-        status: 'pendiente',
-        actualUnitPrice: null,
-        purchasedAt: null,
-        inventoryItemId: null,
-        updatedAt: nowIso(),
-      });
-    });
-    res.json(getRow(db, TABLES.pending, p.id));
-  });
-
-  /** Registra un cambio de precio (cotización) para un pendiente. */
-  app.post('/api/pending/:id/prices', (req, res) => {
-    const p = requireRow<PendingItem>(TABLES.pending, req.params.id, 'El pendiente');
+  /** Registra un cambio de precio (cotización). */
+  app.post('/api/equipment/:id/prices', (req, res) => {
+    const e = requireRow<Equipment>(TABLES.equipment, req.params.id, 'El equipo');
     const data = priceInput.parse(req.body);
     transaction(db, () => {
-      addPriceEntry(p.id, data.price, data.date, data.note);
-      if (data.updateEstimate && p.status === 'pendiente') {
-        updateRow(db, TABLES.pending, p.id, { estimatedUnitPrice: data.price, updatedAt: nowIso() });
-      }
+      addPriceEntry(e.id, data.price, data.date, data.note);
+      if (data.updateEstimate && !e.owned) updateRow(db, TABLES.equipment, e.id, { price: data.price, updatedAt: nowIso() });
     });
-    res.status(201).json(getRow(db, TABLES.pending, p.id));
+    res.status(201).json(getRow(db, TABLES.equipment, e.id));
   });
 
   app.delete('/api/price-history/:id', (req, res) => {
     requireRow(TABLES.priceHistory, req.params.id, 'El registro de precio');
     deleteRow(db, TABLES.priceHistory, req.params.id);
+    res.status(204).end();
+  });
+
+  /* -------------------------------------------------------------- */
+  /* Metas de upgrade                                                */
+  /* -------------------------------------------------------------- */
+
+  function checkUpgradeTarget(equipmentId: string) {
+    const e = getRow<Equipment>(db, TABLES.equipment, equipmentId);
+    if (!e) throw new HttpError(400, 'El equipo a mejorar no existe', { equipmentId: 'El equipo a mejorar no existe' });
+    if (!e.owned || e.retired) {
+      throw new HttpError(400, 'Sólo se pueden planear upgrades de equipos que ya tenés', {
+        equipmentId: 'Elegí un equipo que ya tengas',
+      });
+    }
+    return e;
+  }
+
+  app.post('/api/upgrades', (req, res) => {
+    const data = upgradeInput.parse(req.body);
+    checkUpgradeTarget(data.equipmentId);
+    checkCommonRefs({ supplierId: data.supplierId });
+    const now = nowIso();
+    const row = { id: newId('upg'), ...data, done: false, doneAt: null, resultEquipmentId: null, createdAt: now, updatedAt: now };
+    insertRow(db, TABLES.upgrades, row);
+    res.status(201).json(getRow(db, TABLES.upgrades, row.id));
+  });
+
+  app.put('/api/upgrades/:id', (req, res) => {
+    const existing = requireRow<Upgrade>(TABLES.upgrades, req.params.id, 'La meta de upgrade');
+    const data = mergeAndParse(upgradeInput, { ...existing }, req.body);
+    if (data.equipmentId !== existing.equipmentId) {
+      if (existing.done) throw new HttpError(400, 'No se puede cambiar el equipo de un upgrade ya completado');
+      checkUpgradeTarget(data.equipmentId);
+    }
+    checkCommonRefs({ supplierId: data.supplierId });
+    updateRow(db, TABLES.upgrades, existing.id, { ...data, updatedAt: nowIso() });
+    res.json(getRow(db, TABLES.upgrades, existing.id));
+  });
+
+  app.delete('/api/upgrades/:id', (req, res) => {
+    requireRow(TABLES.upgrades, req.params.id, 'La meta de upgrade');
+    deleteRow(db, TABLES.upgrades, req.params.id);
+    res.status(204).end();
+  });
+
+  /** Completa un upgrade: crea el equipo nuevo y (opcionalmente) marca el anterior como reemplazado. */
+  app.post('/api/upgrades/:id/complete', (req, res) => {
+    const u = requireRow<Upgrade>(TABLES.upgrades, req.params.id, 'La meta de upgrade');
+    if (u.done) throw new HttpError(400, 'Este upgrade ya está completado');
+    const old = requireRow<Equipment>(TABLES.equipment, u.equipmentId, 'El equipo');
+    const data = completeUpgradeInput.parse(req.body);
+    const now = nowIso();
+    const newEquipmentId = newId('eq');
+    transaction(db, () => {
+      insertRow(db, TABLES.equipment, {
+        id: newEquipmentId,
+        projectId: old.projectId,
+        categoryId: old.categoryId,
+        name: u.name,
+        detail: u.detail,
+        quantity: old.quantity,
+        price: data.price,
+        owned: true,
+        priority: old.priority,
+        acquiredAt: data.date,
+        supplierId: u.supplierId,
+        url: u.url,
+        photo: null,
+        notes: u.notes ? `Upgrade de: ${old.name}\n${u.notes}` : `Upgrade de: ${old.name}`,
+        countsAsPurchase: true,
+        retired: false,
+        createdAt: now,
+        updatedAt: now,
+      });
+      if (data.replace) updateRow(db, TABLES.equipment, old.id, { retired: true, updatedAt: now });
+      updateRow(db, TABLES.upgrades, u.id, { done: true, doneAt: data.date, resultEquipmentId: newEquipmentId, updatedAt: now });
+    });
+    res.status(201).json({ upgrade: getRow(db, TABLES.upgrades, u.id), equipment: getRow(db, TABLES.equipment, newEquipmentId) });
+  });
+
+  /** Deshace un upgrade completado: elimina el equipo nuevo y reactiva el anterior. */
+  app.post('/api/upgrades/:id/undo', (req, res) => {
+    const u = requireRow<Upgrade>(TABLES.upgrades, req.params.id, 'La meta de upgrade');
+    if (!u.done) throw new HttpError(400, 'Este upgrade no está completado');
+    transaction(db, () => {
+      if (u.resultEquipmentId) db.prepare('DELETE FROM equipment WHERE id = ?').run(u.resultEquipmentId);
+      db.prepare('UPDATE equipment SET retired = 0 WHERE id = ?').run(u.equipmentId);
+      db.prepare('UPDATE upgrades SET done = 0, doneAt = NULL, resultEquipmentId = NULL, updatedAt = ? WHERE id = ?').run(nowIso(), u.id);
+    });
+    res.json(getRow(db, TABLES.upgrades, u.id));
+  });
+
+  /* -------------------------------------------------------------- */
+  /* Producción por tanda                                            */
+  /* -------------------------------------------------------------- */
+
+  app.post('/api/batches', (req, res) => {
+    const data = batchInput.parse(req.body);
+    checkCommonRefs({ projectId: data.projectId });
+    const now = nowIso();
+    const row = { id: newId('bat'), ...data, createdAt: now, updatedAt: now };
+    insertRow(db, TABLES.batches, row);
+    res.status(201).json(getRow(db, TABLES.batches, row.id));
+  });
+
+  app.put('/api/batches/:id', (req, res) => {
+    const existing = requireRow<Batch>(TABLES.batches, req.params.id, 'La tanda');
+    const data = mergeAndParse(batchInput, { ...existing }, req.body);
+    checkCommonRefs({ projectId: data.projectId });
+    transaction(db, () => {
+      updateRow(db, TABLES.batches, existing.id, { ...data, updatedAt: nowIso() });
+      // Campos que pueden volver a quedar vacíos
+      db.prepare('UPDATE batches SET projectId = ?, startDate = ?, actualYield = ?, actualPricePerUnit = ? WHERE id = ?').run(
+        data.projectId,
+        data.startDate,
+        data.actualYield,
+        data.actualPricePerUnit,
+        existing.id,
+      );
+    });
+    res.json(getRow(db, TABLES.batches, existing.id));
+  });
+
+  app.delete('/api/batches/:id', (req, res) => {
+    requireRow(TABLES.batches, req.params.id, 'La tanda');
+    deleteRow(db, TABLES.batches, req.params.id);
     res.status(204).end();
   });
 
@@ -446,7 +453,10 @@ export function createApp({ db, backupsDir, staticDir }: AppOptions) {
     const existing = requireRow<Record<string, unknown>>(TABLES.expenses, req.params.id, 'El gasto');
     const data = mergeAndParse(expenseInput, existing, req.body);
     checkCommonRefs(data);
-    updateRow(db, TABLES.expenses, req.params.id, { ...data, updatedAt: nowIso() });
+    transaction(db, () => {
+      updateRow(db, TABLES.expenses, req.params.id, { ...data, updatedAt: nowIso() });
+      db.prepare('UPDATE expenses SET categoryId = ?, supplierId = ? WHERE id = ?').run(data.categoryId, data.supplierId, req.params.id);
+    });
     res.json(getRow(db, TABLES.expenses, req.params.id));
   });
 

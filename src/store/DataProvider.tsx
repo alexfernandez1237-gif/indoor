@@ -25,11 +25,12 @@ const EMPTY: Dataset = {
   projects: [],
   categories: [],
   suppliers: [],
-  items: [],
-  pending: [],
+  equipment: [],
+  upgrades: [],
   expenses: [],
   priceHistory: [],
   notes: [],
+  batches: [],
 };
 
 const DataContext = createContext<DataContextValue | null>(null);

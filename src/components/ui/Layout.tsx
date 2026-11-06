@@ -107,7 +107,7 @@ export function Tabs<T extends string>({
   tabs: { value: T; label: string; count?: number }[];
 }) {
   return (
-    <div className="mb-4 flex w-full gap-1 overflow-x-auto rounded-lg border border-line bg-surface p-1 sm:w-fit" role="tablist">
+    <div className="card-surface mb-4 flex w-full gap-1 overflow-x-auto rounded-xl p-1 sm:w-fit" role="tablist">
       {tabs.map((t) => (
         <button
           key={t.value}
@@ -115,8 +115,8 @@ export function Tabs<T extends string>({
           aria-selected={value === t.value}
           onClick={() => onChange(t.value)}
           className={cn(
-            'flex h-7 shrink-0 items-center gap-1.5 rounded-md px-3 text-[13px] transition-colors',
-            value === t.value ? 'bg-surface-3 text-fg shadow-sm' : 'text-fg-3 hover:text-fg',
+            'flex h-8 flex-1 shrink-0 items-center justify-center gap-1.5 rounded-lg px-2 text-[13px] whitespace-nowrap transition-colors sm:flex-none sm:px-3',
+            value === t.value ? 'bg-surface-3 font-medium text-fg shadow-sm' : 'text-fg-3 hover:text-fg',
           )}
         >
           {t.label}

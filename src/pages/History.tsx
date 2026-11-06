@@ -58,7 +58,7 @@ export function History() {
   const [editingExpense, setEditingExpense] = useState<Expense | null>(null);
   const [highlight, setHighlight] = useHighlight();
 
-  const history = useMemo(() => buildHistory(inScope(data.items, scope), inScope(data.expenses, scope)), [data, scope]);
+  const history = useMemo(() => buildHistory(inScope(data.equipment, scope), inScope(data.expenses, scope), data.upgrades), [data, scope]);
   const monthly = useMemo(() => monthlySpending(history, 12), [history]);
 
   useOpenParam((id) => {
@@ -101,7 +101,7 @@ export function History() {
 
   const menu = (h: HistoryEntry) =>
     h.kind === 'equipo' ? (
-      <ActionMenu items={[{ label: 'Ver en Mi equipamiento', icon: ExternalLink, onClick: () => navigate(`/equipamiento?open=${h.refId}`) }]} />
+      <ActionMenu items={[{ label: 'Ver en Equipamiento', icon: ExternalLink, onClick: () => navigate(`/equipamiento?open=${h.refId}`) }]} />
     ) : (
       <ActionMenu
         items={[
@@ -220,13 +220,14 @@ export function History() {
                       <td className={td}>
                         <div className="max-w-[280px] truncate font-medium text-fg">{h.description}</div>
                         <div className="max-w-[280px] truncate text-xs text-fg-3">
-                          {[h.detail, scope === 'all' ? projectById.get(h.projectId)?.name : null].filter(Boolean).join(' · ') || '—'}
+                          {[h.detail, scope === 'all' && data.projects.length > 1 ? projectById.get(h.projectId)?.name : null].filter(Boolean).join(' · ') || '—'}
                         </div>
                       </td>
                       <td className={td}>
                         <div className="flex gap-1 whitespace-nowrap">
                           <Tag>{h.kind === 'equipo' ? 'Equipo' : 'Gasto'}</Tag>
-                          {h.fromPending && <Tag className="border-transparent bg-accent-soft">Desde la lista</Tag>}
+                          {h.isUpgrade && <Tag className="border-transparent bg-[color-mix(in_srgb,var(--chart-4)_14%,transparent)]">Upgrade</Tag>}
+                          {h.replaced && <Tag title="Reemplazado por un upgrade">Reemplazado</Tag>}
                         </div>
                       </td>
                       <td className={td}>{h.categoryId ? <CategoryChip category={categoryById.get(h.categoryId)} className="max-w-[170px]" /> : <span className="text-fg-3">—</span>}</td>

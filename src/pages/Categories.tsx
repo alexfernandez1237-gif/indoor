@@ -15,7 +15,7 @@ import { ars } from '../lib/format.ts';
 import { categoryIcon } from '../lib/icons.ts';
 import { cn } from '../lib/cn.ts';
 import { handleSubmitError } from '../lib/validation.ts';
-import { buildHistory, inScope, pendingTotal, sum } from '../../shared/calc.ts';
+import { buildHistory, inScope, lineTotal, missingOf, ownedOf, sum } from '../../shared/calc.ts';
 import type { Category } from '../../shared/schemas.ts';
 
 export function Categories() {
@@ -27,15 +27,16 @@ export function Categories() {
   const [creating, setCreating] = useState(false);
 
   const rows = useMemo(() => {
-    const items = inScope(data.items, scope);
-    const pending = inScope(data.pending, scope).filter((p) => p.status === 'pendiente');
-    const history = buildHistory(items, inScope(data.expenses, scope));
+    const equipment = inScope(data.equipment, scope);
+    const items = ownedOf(equipment);
+    const pending = missingOf(equipment);
+    const history = buildHistory(equipment, inScope(data.expenses, scope));
     return data.categories.map((c) => ({
       category: c,
       items: items.filter((i) => i.categoryId === c.id).length,
       pending: pending.filter((p) => p.categoryId === c.id).length,
       invested: sum(history.filter((h) => h.categoryId === c.id).map((h) => h.amount)),
-      pendingCost: sum(pending.filter((p) => p.categoryId === c.id).map(pendingTotal)),
+      pendingCost: sum(pending.filter((p) => p.categoryId === c.id).map(lineTotal)),
     }));
   }, [data, scope]);
 
@@ -78,8 +79,8 @@ export function Categories() {
             <thead className="border-b border-line bg-surface-2/50">
               <tr>
                 <th className={th}>Categoría</th>
-                <th className={cn(th, 'text-right')}>Equipos</th>
-                <th className={cn(th, 'text-right')}>Pendientes</th>
+                <th className={cn(th, 'text-right')}>Lo tengo</th>
+                <th className={cn(th, 'text-right')}>Me falta</th>
                 <th className={cn(th, 'hidden text-right sm:table-cell')}>Invertido</th>
                 <th className={cn(th, 'hidden text-right sm:table-cell')}>Falta comprar</th>
                 <th className={th}>

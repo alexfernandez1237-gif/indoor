@@ -5,7 +5,7 @@ import { useData } from '../store/DataProvider.tsx';
 import { Card, CardHeader, SegmentedBar, StatCard } from '../components/ui/Card.tsx';
 import { Button } from '../components/ui/Button.tsx';
 import { PRIORITY_COLORS } from '../components/ui/Badge.tsx';
-import { MoneyInput } from '../components/ui/Field.tsx';
+import { MoneyInput, Switch } from '../components/ui/Field.tsx';
 import { EmptyState, PageHeader, td, th } from '../components/ui/Layout.tsx';
 import { ActionMenu } from '../components/ui/Menu.tsx';
 import { useConfirm } from '../components/ui/Confirm.tsx';
@@ -16,7 +16,7 @@ import { api } from '../lib/api.ts';
 import { ars, formatDate, formatMoneyInput, parseMoney, pct } from '../lib/format.ts';
 import { cn } from '../lib/cn.ts';
 import { handleSubmitError } from '../lib/validation.ts';
-import { computeStats, inScope, pendingByPriority, priceChanges } from '../../shared/calc.ts';
+import { computeStats, inScope, byPriority, upgradesInScope, priceChanges } from '../../shared/calc.ts';
 import { PRIORITY_LABELS, type Expense, type Project } from '../../shared/schemas.ts';
 
 export function Budget() {
@@ -38,16 +38,22 @@ export function Budget() {
   }, [params, setParams]);
 
   const stats = useMemo(() => computeStats(data, scope), [data, scope]);
-  const priorities = useMemo(() => pendingByPriority(inScope(data.pending, scope)), [data.pending, scope]);
+  const [withUpgrades, setWithUpgrades] = useState(false);
+  const priorities = useMemo(
+    () => byPriority(inScope(data.equipment, scope), withUpgrades ? upgradesInScope(data, scope) : [], data.equipment),
+    [data, scope, withUpgrades],
+  );
   const expenses = useMemo(() => [...inScope(data.expenses, scope)].sort((a, b) => b.date.localeCompare(a.date)), [data.expenses, scope]);
   const changes = useMemo(() => {
-    const ids = new Set(inScope(data.pending, scope).map((p) => p.id));
-    return priceChanges(data.priceHistory.filter((h) => ids.has(h.pendingId))).slice(0, 12);
-  }, [data.priceHistory, data.pending, scope]);
-  const pendingById = useMemo(() => new Map(data.pending.map((p) => [p.id, p])), [data.pending]);
+    const ids = new Set(inScope(data.equipment, scope).map((p) => p.id));
+    return priceChanges(data.priceHistory.filter((h) => ids.has(h.equipmentId))).slice(0, 12);
+  }, [data.priceHistory, data.equipment, scope]);
+  const pendingById = useMemo(() => new Map(data.equipment.map((p) => [p.id, p])), [data.equipment]);
 
   const hasBudget = stats.budget > 0;
-  const compareMax = Math.max(stats.available, stats.pendingCost, 1);
+  const needed = stats.pendingCost + (withUpgrades ? stats.upgradesCost : 0);
+  const balance = withUpgrades ? stats.balanceWithUpgrades : stats.balanceAfterPending;
+  const compareMax = Math.max(stats.available, needed, 1);
 
   const removeExpense = async (e: Expense) => {
     if (!(await confirm({ title: 'Eliminar gasto', message: `¿Eliminar “${e.description}” (${ars(e.amount)})?`, confirmLabel: 'Eliminar', danger: true }))) return;
@@ -103,16 +109,31 @@ export function Budget() {
           icon={TrendingDown}
           tone={hasBudget && stats.available < 0 ? 'danger' : 'default'}
         />
-        <StatCard label="Necesario" value={ars(stats.pendingCost)} sub={`Para ${stats.pendingCount} pendientes`} icon={Receipt} tone="warning" />
+        <StatCard
+          label="Necesario"
+          value={ars(needed)}
+          sub={withUpgrades ? `${stats.missingCount} faltantes + ${stats.upgradesCount} upgrades` : `Para ${stats.missingCount} faltantes`}
+          icon={Receipt}
+          tone="warning"
+        />
         <StatCard
           className="col-span-2 lg:col-span-1"
-          label={stats.balanceAfterPending < 0 ? 'Te falta' : 'Te sobraría'}
-          value={hasBudget ? ars(Math.abs(stats.balanceAfterPending)) : '—'}
-          sub={hasBudget ? 'Si comprás todo lo pendiente' : 'Definí un presupuesto'}
-          icon={stats.balanceAfterPending < 0 ? CircleAlert : TrendingUp}
-          tone={hasBudget ? (stats.balanceAfterPending < 0 ? 'danger' : 'accent') : 'default'}
+          label={balance < 0 ? 'Te falta' : 'Te sobraría'}
+          value={hasBudget ? ars(Math.abs(balance)) : '—'}
+          sub={hasBudget ? (withUpgrades ? 'Comprando todo + upgrades' : 'Si comprás todo lo que falta') : 'Definí un presupuesto'}
+          icon={balance < 0 ? CircleAlert : TrendingUp}
+          tone={hasBudget ? (balance < 0 ? 'danger' : 'accent') : 'default'}
         />
       </div>
+
+      <Card className="mt-4 flex flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-5">
+        <Switch
+          checked={withUpgrades}
+          onChange={setWithUpgrades}
+          label="Incluir metas de upgrade en el cálculo"
+          description={`${stats.upgradesCount} ${stats.upgradesCount === 1 ? 'meta planeada' : 'metas planeadas'} por ${ars(stats.upgradesCost)}`}
+        />
+      </Card>
 
       <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
         {/* Comparación disponible vs necesario */}
@@ -122,26 +143,22 @@ export function Budget() {
             {hasBudget ? (
               <>
                 <CompareBar label="Presupuesto disponible" value={stats.available} max={compareMax} color="var(--chart-3)" />
-                <CompareBar label="Necesario para pendientes" value={stats.pendingCost} max={compareMax} color="var(--chart-2)" />
+                <CompareBar label={withUpgrades ? 'Necesario (faltantes + upgrades)' : 'Necesario para lo que falta'} value={needed} max={compareMax} color="var(--chart-2)" />
                 <div
                   className={cn(
                     'flex items-start gap-2.5 rounded-lg border px-3 py-2.5 text-sm',
-                    stats.balanceAfterPending < 0 ? 'border-danger/30 bg-danger-soft' : 'border-accent/30 bg-accent-soft',
+                    balance < 0 ? 'border-danger/30 bg-danger-soft' : 'border-accent/30 bg-accent-soft',
                   )}
                 >
-                  {stats.balanceAfterPending < 0 ? (
-                    <CircleAlert size={16} className="mt-0.5 shrink-0 text-danger" />
-                  ) : (
-                    <Check size={16} className="mt-0.5 shrink-0 text-accent" />
-                  )}
+                  {balance < 0 ? <CircleAlert size={16} className="mt-0.5 shrink-0 text-danger" /> : <Check size={16} className="mt-0.5 shrink-0 text-accent" />}
                   <span className="text-fg-2">
-                    {stats.balanceAfterPending < 0 ? (
+                    {balance < 0 ? (
                       <>
-                        Te faltan <strong className="text-fg">{ars(-stats.balanceAfterPending)}</strong> para comprar todo lo pendiente.
+                        Te faltan <strong className="text-fg">{ars(-balance)}</strong> para comprar todo{withUpgrades ? ' (incluyendo upgrades)' : ' lo que falta'}.
                       </>
                     ) : (
                       <>
-                        Alcanza: después de comprar todo te quedarían <strong className="text-fg">{ars(stats.balanceAfterPending)}</strong>.
+                        Alcanza: después de comprar todo te quedarían <strong className="text-fg">{ars(balance)}</strong>.
                       </>
                     )}
                   </span>
@@ -149,16 +166,17 @@ export function Budget() {
                 <div>
                   <div className="mb-2 text-xs text-fg-3">Composición del presupuesto</div>
                   <SegmentedBar
-                    total={Math.max(stats.budget, stats.projectedTotal)}
+                    total={Math.max(stats.budget, stats.invested + needed)}
                     segments={[
                       { key: 'inv', label: 'Invertido', value: stats.invested, color: 'var(--chart-1)' },
-                      { key: 'pen', label: 'Comprometido en pendientes', value: stats.pendingCost, color: 'var(--chart-2)' },
-                      { key: 'free', label: 'Libre', value: Math.max(0, stats.balanceAfterPending), color: 'var(--chart-track)', ink: 'var(--text-2)' },
+                      { key: 'pen', label: 'Lo que falta', value: stats.pendingCost, color: 'var(--chart-2)' },
+                      ...(withUpgrades ? [{ key: 'upg', label: 'Upgrades', value: stats.upgradesCost, color: 'var(--chart-4)' }] : []),
+                      { key: 'free', label: 'Libre', value: Math.max(0, balance), color: 'var(--chart-track)', ink: 'var(--text-2)' },
                     ]}
                   />
-                  {stats.shortfall > 0 && (
+                  {balance < 0 && (
                     <p className="mt-2 text-xs text-fg-3">
-                      La barra representa la proyección total ({ars(stats.projectedTotal)}), que supera el presupuesto en {ars(stats.shortfall)}.
+                      La barra representa la proyección total ({ars(stats.invested + needed)}), que supera el presupuesto en {ars(-balance)}.
                     </p>
                   )}
                 </div>
@@ -176,7 +194,10 @@ export function Budget() {
 
         {/* Plan por prioridad */}
         <Card>
-          <CardHeader title="Plan de compras por prioridad" description="Costo acumulado si comprás de lo más urgente a lo menos urgente" />
+          <CardHeader
+            title="Plan de compras por prioridad"
+            description={`Costo acumulado de lo más urgente a lo menos urgente${withUpgrades ? ' (incluye upgrades)' : ''}`}
+          />
           <div className="overflow-x-auto border-t border-line">
             <table className="w-full text-sm">
               <thead className="bg-surface-2/50">
@@ -277,13 +298,13 @@ export function Budget() {
           ) : (
             <ul className="divide-y divide-line border-t border-line">
               {changes.map((c) => {
-                const p = pendingById.get(c.entry.pendingId);
+                const p = pendingById.get(c.entry.equipmentId);
                 const up = c.diff > 0;
                 return (
                   <li key={c.entry.id}>
                     <button
                       type="button"
-                      onClick={() => setPricesFor(c.entry.pendingId)}
+                      onClick={() => setPricesFor(c.entry.equipmentId)}
                       className="flex w-full items-center gap-3 px-4 py-2.5 text-left transition-colors hover:bg-surface-2 sm:px-5"
                     >
                       <span className="w-20 shrink-0 text-xs text-fg-3">{formatDate(c.entry.date)}</span>
@@ -316,7 +337,7 @@ export function Budget() {
           setEditingExpense(null);
         }}
       />
-      <PriceDialog pendingId={pricesFor} onClose={() => setPricesFor(null)} />
+      <PriceDialog equipmentId={pricesFor} onClose={() => setPricesFor(null)} />
     </div>
   );
 }

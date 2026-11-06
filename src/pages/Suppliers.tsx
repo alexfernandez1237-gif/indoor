@@ -14,7 +14,7 @@ import { cn } from '../lib/cn.ts';
 import { exportSuppliers } from '../lib/exports.ts';
 import { useHighlight, useOpenParam } from '../lib/hooks.ts';
 import { handleSubmitError } from '../lib/validation.ts';
-import { buildHistory, pendingTotal, sum } from '../../shared/calc.ts';
+import { buildHistory, lineTotal, missingOf, sum } from '../../shared/calc.ts';
 import type { Supplier } from '../../shared/schemas.ts';
 
 function hostname(url: string) {
@@ -43,18 +43,18 @@ export function Suppliers() {
   }, !loading);
 
   const rows = useMemo(() => {
-    const history = buildHistory(data.items, data.expenses);
+    const history = buildHistory(data.equipment, data.expenses);
     return data.suppliers
       .filter((s) => matches(query, s.name, s.website, s.phone, s.email, s.address, s.notes))
       .map((s) => {
         const purchases = history.filter((h) => h.supplierId === s.id);
-        const pending = data.pending.filter((p) => p.supplierId === s.id && p.status === 'pendiente');
+        const pending = missingOf(data.equipment).filter((p) => p.supplierId === s.id);
         return {
           supplier: s,
           purchases: purchases.length,
           spent: sum(purchases.map((h) => h.amount)),
           pending: pending.length,
-          pendingCost: sum(pending.map(pendingTotal)),
+          pendingCost: sum(pending.map(lineTotal)),
         };
       })
       .sort((a, b) => b.spent - a.spent || a.supplier.name.localeCompare(b.supplier.name, 'es'));
@@ -147,7 +147,7 @@ export function Suppliers() {
                   <th className={th}>Proveedor</th>
                   <th className={cn(th, 'text-right')}>Compras</th>
                   <th className={cn(th, 'text-right')}>Total comprado</th>
-                  <th className={cn(th, 'hidden text-right sm:table-cell')}>Pendientes</th>
+                  <th className={cn(th, 'hidden text-right sm:table-cell')}>Me falta</th>
                   <th className={th}>
                     <span className="sr-only">Acciones</span>
                   </th>

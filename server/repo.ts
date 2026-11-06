@@ -6,6 +6,8 @@ export interface TableDef {
   /** Todas las columnas (incluye id). */
   columns: string[];
   booleans: string[];
+  /** Columnas guardadas como JSON. */
+  json?: string[];
   /** Columnas que no se envían en el estado general (p. ej. fotos). */
   heavy?: string[];
 }
@@ -26,22 +28,22 @@ export const TABLES = {
     columns: ['id', 'name', 'website', 'phone', 'email', 'address', 'notes', 'createdAt', 'updatedAt'],
     booleans: [],
   },
-  items: {
-    table: 'items',
+  equipment: {
+    table: 'equipment',
     columns: [
-      'id', 'projectId', 'categoryId', 'name', 'brand', 'model', 'quantity', 'unitPrice', 'acquiredAt',
-      'condition', 'location', 'photo', 'notes', 'supplierId', 'countsAsPurchase', 'pendingId', 'createdAt', 'updatedAt',
+      'id', 'projectId', 'categoryId', 'name', 'detail', 'quantity', 'price', 'owned', 'priority', 'acquiredAt',
+      'supplierId', 'url', 'photo', 'notes', 'countsAsPurchase', 'retired', 'createdAt', 'updatedAt',
     ],
-    booleans: ['countsAsPurchase'],
+    booleans: ['owned', 'countsAsPurchase', 'retired'],
     heavy: ['photo'],
   },
-  pending: {
-    table: 'pending',
+  upgrades: {
+    table: 'upgrades',
     columns: [
-      'id', 'projectId', 'categoryId', 'name', 'description', 'quantity', 'estimatedUnitPrice', 'priority', 'status',
-      'supplierId', 'url', 'notes', 'actualUnitPrice', 'purchasedAt', 'inventoryItemId', 'createdAt', 'updatedAt',
+      'id', 'equipmentId', 'name', 'detail', 'price', 'priority', 'supplierId', 'url', 'notes', 'done', 'doneAt',
+      'resultEquipmentId', 'createdAt', 'updatedAt',
     ],
-    booleans: [],
+    booleans: ['done'],
   },
   expenses: {
     table: 'expenses',
@@ -50,13 +52,23 @@ export const TABLES = {
   },
   priceHistory: {
     table: 'price_history',
-    columns: ['id', 'pendingId', 'price', 'date', 'note', 'createdAt'],
+    columns: ['id', 'equipmentId', 'price', 'date', 'note', 'createdAt'],
     booleans: [],
   },
   notes: {
     table: 'notes',
     columns: ['id', 'projectId', 'title', 'content', 'pinned', 'createdAt', 'updatedAt'],
     booleans: ['pinned'],
+  },
+  batches: {
+    table: 'batches',
+    columns: [
+      'id', 'projectId', 'name', 'status', 'startDate', 'durationWeeks', 'method', 'plants', 'yieldPerPlant', 'totalYield',
+      'unit', 'pricePerUnit', 'variancePct', 'kwhPrice', 'powerLines', 'costLines', 'amortize', 'amortizeBatches',
+      'actualYield', 'actualPricePerUnit', 'notes', 'createdAt', 'updatedAt',
+    ],
+    booleans: ['amortize'],
+    json: ['powerLines', 'costLines'],
   },
 } satisfies Record<keyof Dataset, TableDef>;
 
@@ -75,6 +87,13 @@ function toDb(value: unknown): SqlValue {
 function fromDb(def: TableDef, row: Row): Row {
   const out: Row = { ...row };
   for (const b of def.booleans) out[b] = Boolean(out[b]);
+  for (const j of def.json ?? []) {
+    try {
+      out[j] = typeof out[j] === 'string' ? JSON.parse(out[j] as string) : (out[j] ?? []);
+    } catch {
+      out[j] = [];
+    }
+  }
   if ('hasPhoto' in out) out.hasPhoto = Boolean(out.hasPhoto);
   return out;
 }
@@ -110,7 +129,7 @@ export function getRow<T = Row>(db: DB, def: TableDef, id: string, full = false)
 }
 
 export function insertRow(db: DB, def: TableDef, row: Row) {
-  const cols = def.columns.filter((c) => c in row);
+  const cols = def.columns.filter((c) => c in row && row[c] !== undefined);
   const sql = `INSERT INTO ${def.table} (${cols.join(', ')}) VALUES (${cols.map((c) => `:${c}`).join(', ')})`;
   const params: Record<string, SqlValue> = {};
   for (const c of cols) params[c] = toDb(row[c]);
@@ -140,10 +159,11 @@ export function loadState(db: DB): Dataset {
     projects: listRows(db, TABLES.projects),
     categories: listRows(db, TABLES.categories),
     suppliers: listRows(db, TABLES.suppliers),
-    items: listRows(db, TABLES.items),
-    pending: listRows(db, TABLES.pending),
+    equipment: listRows(db, TABLES.equipment),
+    upgrades: listRows(db, TABLES.upgrades),
     expenses: listRows(db, TABLES.expenses),
     priceHistory: listRows(db, TABLES.priceHistory),
     notes: listRows(db, TABLES.notes),
+    batches: listRows(db, TABLES.batches),
   };
 }

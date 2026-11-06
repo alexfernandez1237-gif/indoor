@@ -11,7 +11,8 @@ import { api, type SnapshotInfo } from '../lib/api.ts';
 import { bytes, formatDateTime } from '../lib/format.ts';
 import { cn } from '../lib/cn.ts';
 import { useTheme } from '../lib/theme.ts';
-import { exportHistory, exportInventory, exportPending, exportSuppliers } from '../lib/exports.ts';
+import { exportBatches, exportEquipment, exportHistory, exportSuppliers, exportUpgrades } from '../lib/exports.ts';
+import { computeStats } from '../../shared/calc.ts';
 import { handleSubmitError } from '../lib/validation.ts';
 import { buildHistory } from '../../shared/calc.ts';
 
@@ -114,7 +115,7 @@ export function Settings() {
       title: 'Borrar todos los datos',
       message: (
         <>
-          Se eliminarán todos los proyectos, equipos, pendientes, gastos, proveedores y notas. Se guarda una copia automática antes, que podés
+          Se eliminarán todos los proyectos, equipos, upgrades, tandas, gastos, proveedores y notas. Se guarda una copia automática antes, que podés
           restaurar desde esta misma página.
         </>
       ),
@@ -132,8 +133,10 @@ export function Settings() {
 
   const counts = [
     ['Proyectos', data.projects.length],
-    ['Equipos', data.items.length],
-    ['Pendientes', data.pending.length],
+    ['Lo tengo', data.equipment.filter((e) => e.owned && !e.retired).length],
+    ['Me falta', data.equipment.filter((e) => !e.owned && !e.retired).length],
+    ['Upgrades', data.upgrades.length],
+    ['Tandas', data.batches.length],
     ['Gastos', data.expenses.length],
     ['Proveedores', data.suppliers.length],
     ['Notas', data.notes.length],
@@ -167,7 +170,7 @@ export function Settings() {
 
         <Card>
           <CardHeader title="Tus datos" icon={Database} description="Guardados en una base de datos SQLite en el servidor de la app." />
-          <dl className="grid grid-cols-3 gap-3 px-4 pb-5 sm:px-5">
+          <dl className="grid grid-cols-2 gap-3 px-4 pb-5 sm:grid-cols-4 sm:px-5">
             {counts.map(([label, n]) => (
               <div key={label} className="rounded-lg border border-line bg-surface-2 px-3 py-2">
                 <dt className="text-[11px] text-fg-3">{label}</dt>
@@ -193,14 +196,17 @@ export function Settings() {
         <Card>
           <CardHeader title="Exportar a CSV" icon={FileDown} description="Planillas compatibles con Excel y Google Sheets (separador “;”)." />
           <div className="grid grid-cols-2 gap-2 px-4 pb-5 sm:px-5">
-            <Button icon={Download} onClick={() => exportInventory(data.items, data)} disabled={!data.items.length}>
+            <Button icon={Download} onClick={() => exportEquipment(data.equipment, data)} disabled={!data.equipment.length}>
               Equipamiento
             </Button>
-            <Button icon={Download} onClick={() => exportPending(data.pending, data)} disabled={!data.pending.length}>
-              Pendientes
+            <Button icon={Download} onClick={() => exportUpgrades(data.upgrades, data)} disabled={!data.upgrades.length}>
+              Upgrades
             </Button>
-            <Button icon={Download} onClick={() => exportHistory(buildHistory(data.items, data.expenses), data)} disabled={!data.items.length && !data.expenses.length}>
+            <Button icon={Download} onClick={() => exportHistory(buildHistory(data.equipment, data.expenses, data.upgrades), data)} disabled={!data.equipment.length && !data.expenses.length}>
               Historial
+            </Button>
+            <Button icon={Download} onClick={() => exportBatches(data.batches, data, (b) => computeStats(data, b.projectId ?? 'all').invested)} disabled={!data.batches.length}>
+              Producción
             </Button>
             <Button icon={Download} onClick={() => exportSuppliers(data.suppliers)} disabled={!data.suppliers.length}>
               Proveedores

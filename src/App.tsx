@@ -1,5 +1,5 @@
 import { lazy, Suspense, type ComponentType } from 'react';
-import { BrowserRouter, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { DataProvider } from './store/DataProvider.tsx';
 import { ToastProvider } from './components/ui/Toast.tsx';
 import { ConfirmProvider } from './components/ui/Confirm.tsx';
@@ -24,8 +24,10 @@ export function App() {
             <Routes>
               <Route element={<AppShell />}>
                 <Route index element={page(() => import('./pages/Dashboard.tsx'), 'Dashboard')} />
-                <Route path="equipamiento" element={page(() => import('./pages/Inventory.tsx'), 'Inventory')} />
-                <Route path="pendientes" element={page(() => import('./pages/Pending.tsx'), 'Pending')} />
+                <Route path="equipamiento" element={page(() => import('./pages/Equipment.tsx'), 'Equipment')} />
+                <Route path="pendientes" element={<Navigate to="/equipamiento?tab=falta" replace />} />
+                <Route path="produccion" element={page(() => import('./pages/Production.tsx'), 'Production')} />
+                <Route path="produccion/:id" element={page(() => import('./pages/BatchEditor.tsx'), 'BatchEditor')} />
                 <Route path="presupuesto" element={page(() => import('./pages/Budget.tsx'), 'Budget')} />
                 <Route path="historial" element={page(() => import('./pages/History.tsx'), 'History')} />
                 <Route path="proyectos" element={page(() => import('./pages/Projects.tsx'), 'Projects')} />

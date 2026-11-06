@@ -1,14 +1,15 @@
 import type {
+  BatchInput,
   CategoryInput,
+  CompleteUpgradeInput,
   Dataset,
+  EquipmentInput,
   ExpenseInput,
-  ItemInput,
   NoteInput,
-  PendingInput,
   PriceInput,
   ProjectInput,
-  PurchaseInput,
   SupplierInput,
+  UpgradeInput,
 } from '../../shared/schemas.ts';
 import { todayISO } from './format.ts';
 
@@ -58,32 +59,29 @@ export interface SnapshotInfo {
   reason: string;
 }
 
-type Resource = 'projects' | 'categories' | 'suppliers' | 'items' | 'pending' | 'expenses' | 'notes';
-type InputFor<R extends Resource> = R extends 'projects'
-  ? ProjectInput
-  : R extends 'categories'
-    ? CategoryInput
-    : R extends 'suppliers'
-      ? SupplierInput
-      : R extends 'items'
-        ? ItemInput
-        : R extends 'pending'
-          ? PendingInput
-          : R extends 'expenses'
-            ? ExpenseInput
-            : NoteInput;
+interface Inputs {
+  projects: ProjectInput;
+  categories: CategoryInput;
+  suppliers: SupplierInput;
+  equipment: EquipmentInput;
+  upgrades: UpgradeInput;
+  expenses: ExpenseInput;
+  notes: NoteInput;
+  batches: BatchInput;
+}
+type Resource = keyof Inputs;
 
 export const api = {
   state: () => request<Dataset>('GET', '/api/state'),
-  create: <R extends Resource>(resource: R, data: InputFor<R>) => request<{ id: string }>('POST', `/api/${resource}`, data),
-  update: <R extends Resource>(resource: R, id: string, data: Partial<InputFor<R>>) =>
+  create: <R extends Resource>(resource: R, data: Inputs[R]) => request<{ id: string }>('POST', `/api/${resource}`, data),
+  update: <R extends Resource>(resource: R, id: string, data: Partial<Inputs[R]>) =>
     request<{ id: string }>('PUT', `/api/${resource}/${id}`, data),
   remove: (resource: Resource | 'price-history', id: string) => request<void>('DELETE', `/api/${resource}/${id}`),
-  duplicateItem: (id: string) => request<{ id: string }>('POST', `/api/items/${id}/duplicate`),
-  purchase: (id: string, data: PurchaseInput) =>
-    request<{ item: { id: string }; remainder: { id: string } | null }>('POST', `/api/pending/${id}/purchase`, data),
-  revert: (id: string, removeItem: boolean) => request<void>('POST', `/api/pending/${id}/revert`, { removeItem }),
-  addPrice: (id: string, data: PriceInput) => request<void>('POST', `/api/pending/${id}/prices`, data),
+  duplicateEquipment: (id: string) => request<{ id: string }>('POST', `/api/equipment/${id}/duplicate`),
+  addPrice: (id: string, data: PriceInput) => request<void>('POST', `/api/equipment/${id}/prices`, data),
+  completeUpgrade: (id: string, data: CompleteUpgradeInput) =>
+    request<{ equipment: { id: string } }>('POST', `/api/upgrades/${id}/complete`, data),
+  undoUpgrade: (id: string) => request<void>('POST', `/api/upgrades/${id}/undo`),
   restore: (data: unknown) => request<void>('POST', '/api/restore', data),
   reset: () => request<void>('POST', '/api/reset'),
   listBackups: () => request<SnapshotInfo[]>('GET', '/api/backups'),
@@ -92,4 +90,4 @@ export const api = {
   deleteBackup: (name: string) => request<void>('DELETE', `/api/backups/${encodeURIComponent(name)}`),
 };
 
-export const photoUrl = (id: string, version: string) => `/api/items/${id}/photo?v=${encodeURIComponent(version)}`;
+export const photoUrl = (id: string, version: string) => `/api/equipment/${id}/photo?v=${encodeURIComponent(version)}`;

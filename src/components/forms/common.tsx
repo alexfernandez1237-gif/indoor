@@ -4,6 +4,43 @@ import { Combobox, Field, Select } from '../ui/Field.tsx';
 import { CATEGORY_ICONS, SWATCHES } from '../../lib/icons.ts';
 import { cn } from '../../lib/cn.ts';
 
+/** Selector de opciones en forma de chips (radio). */
+export function ChoiceChips<T extends string>({
+  value,
+  onChange,
+  options,
+  label,
+}: {
+  value: T;
+  onChange: (v: T) => void;
+  options: { value: T; label: string; color?: string }[];
+  label: string;
+}) {
+  return (
+    <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label={label}>
+      {options.map((o) => {
+        const active = o.value === value;
+        return (
+          <button
+            key={o.value}
+            type="button"
+            role="radio"
+            aria-checked={active}
+            onClick={() => onChange(o.value)}
+            className={cn(
+              'inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-[13px] transition-colors',
+              active ? 'border-line-strong bg-surface-3 text-fg' : 'border-line text-fg-2 hover:border-line-strong hover:text-fg',
+            )}
+          >
+            {o.color && <span className="h-2 w-2 rounded-full" style={{ background: o.color }} />}
+            {o.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 export function ProjectField({
   value,
   onChange,

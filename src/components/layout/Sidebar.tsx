@@ -7,7 +7,7 @@ import {
   Package,
   Search,
   Settings,
-  ShoppingCart,
+  Sprout,
   StickyNote,
   Store,
   Sun,
@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 import { useMemo } from 'react';
 import { useData } from '../../store/DataProvider.tsx';
-import { inScope } from '../../../shared/calc.ts';
+import { inScope, missingOf } from '../../../shared/calc.ts';
 import { cn } from '../../lib/cn.ts';
 import { useTheme } from '../../lib/theme.ts';
 import { ProjectSwitcher } from './ProjectSwitcher.tsx';
@@ -28,6 +28,7 @@ interface NavItem {
   label: string;
   icon: LucideIcon;
   count?: number;
+  countLabel?: string;
 }
 
 export function Sidebar({ onNavigate, onSearch }: { onNavigate?: () => void; onSearch: () => void }) {
@@ -36,16 +37,16 @@ export function Sidebar({ onNavigate, onSearch }: { onNavigate?: () => void; onS
 
   const counts = useMemo(
     () => ({
-      items: inScope(data.items, scope).length,
-      pending: inScope(data.pending, scope).filter((p) => p.status === 'pendiente').length,
+      missing: missingOf(inScope(data.equipment, scope)).length,
+      batches: data.batches.filter((b) => scope === 'all' || b.projectId === scope || b.projectId === null).length,
     }),
     [data, scope],
   );
 
   const main: NavItem[] = [
     { to: '/', label: 'Dashboard', icon: LayoutDashboard },
-    { to: '/equipamiento', label: 'Mi equipamiento', icon: Package, count: counts.items },
-    { to: '/pendientes', label: 'Pendientes', icon: ShoppingCart, count: counts.pending },
+    { to: '/equipamiento', label: 'Equipamiento', icon: Package, count: counts.missing, countLabel: 'por conseguir' },
+    { to: '/produccion', label: 'Producción', icon: Sprout, count: counts.batches },
     { to: '/presupuesto', label: 'Presupuesto', icon: Wallet },
     { to: '/historial', label: 'Historial de compras', icon: History },
   ];
@@ -64,7 +65,7 @@ export function Sidebar({ onNavigate, onSearch }: { onNavigate?: () => void; onS
         <Logo />
         <div className="leading-tight">
           <div className="text-sm font-semibold tracking-tight text-fg">Indoor Manager</div>
-          <div className="text-[11px] text-fg-3">Equipamiento y compras</div>
+          <div className="text-[11px] text-fg-3">Equipo · compras · producción</div>
         </div>
       </div>
 
@@ -117,16 +118,24 @@ function Item({ item, onNavigate }: { item: NavItem; onNavigate?: () => void }) 
       onClick={onNavigate}
       className={({ isActive }) =>
         cn(
-          'group flex h-8 items-center gap-2.5 rounded-lg px-2.5 text-[13px] transition-colors',
-          isActive ? 'bg-surface-2 font-medium text-fg' : 'text-fg-2 hover:bg-surface-2/60 hover:text-fg',
+          'group relative flex h-8 items-center gap-2.5 rounded-lg px-2.5 text-[13px] transition-colors',
+          isActive ? 'bg-surface-2 font-medium text-fg shadow-[var(--highlight)]' : 'text-fg-2 hover:bg-surface-2/60 hover:text-fg',
         )
       }
     >
       {({ isActive }) => (
         <>
+          {isActive && <span className="absolute top-1.5 bottom-1.5 left-0 w-[3px] rounded-r-full bg-accent" aria-hidden />}
           <Icon size={15} className={cn('shrink-0', isActive ? 'text-accent' : 'text-fg-3 group-hover:text-fg-2')} />
           <span className="flex-1 truncate">{item.label}</span>
-          {item.count !== undefined && item.count > 0 && <span className="tabular text-[11px] text-fg-3">{item.count}</span>}
+          {item.count !== undefined && item.count > 0 && (
+            <span
+              className={cn('tabular rounded-md px-1.5 text-[11px]', item.countLabel ? 'bg-warning-soft text-warning' : 'text-fg-3')}
+              title={item.countLabel ? `${item.count} ${item.countLabel}` : undefined}
+            >
+              {item.count}
+            </span>
+          )}
         </>
       )}
     </NavLink>

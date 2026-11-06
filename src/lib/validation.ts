@@ -9,7 +9,7 @@ export function validate<T>(schema: ZodType<T>, payload: unknown): { ok: true; d
   if (result.success) return { ok: true, data: result.data };
   const errors: FieldErrors = {};
   for (const issue of result.error.issues) {
-    const key = String(issue.path[0] ?? '_');
+    const key = issue.path.length ? issue.path.join('.') : '_';
     if (!errors[key]) errors[key] = issue.message;
   }
   return { ok: false, errors };
