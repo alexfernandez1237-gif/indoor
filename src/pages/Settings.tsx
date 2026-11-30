@@ -7,7 +7,7 @@ import { PageHeader } from '../components/ui/Layout.tsx';
 import { ActionMenu } from '../components/ui/Menu.tsx';
 import { useConfirm } from '../components/ui/Confirm.tsx';
 import { useToast } from '../components/ui/Toast.tsx';
-import { api, type SnapshotInfo } from '../lib/api.ts';
+import { api, IS_LOCAL, type SnapshotInfo } from '../lib/api.ts';
 import { bytes, formatDateTime } from '../lib/format.ts';
 import { cn } from '../lib/cn.ts';
 import { useTheme } from '../lib/theme.ts';
@@ -169,7 +169,15 @@ export function Settings() {
         </Card>
 
         <Card>
-          <CardHeader title="Tus datos" icon={Database} description="Guardados en una base de datos SQLite en el servidor de la app." />
+          <CardHeader
+            title="Tus datos"
+            icon={Database}
+            description={
+              IS_LOCAL
+                ? 'Guardados en este navegador. Cada dispositivo tiene sus propios datos: usá “Descargar copia” y “Restaurar” para pasarlos de uno a otro.'
+                : 'Guardados en una base de datos SQLite en el servidor de la app.'
+            }
+          />
           <dl className="grid grid-cols-2 gap-3 px-4 pb-5 sm:grid-cols-4 sm:px-5">
             {counts.map(([label, n]) => (
               <div key={label} className="rounded-lg border border-line bg-surface-2 px-3 py-2">
@@ -183,7 +191,7 @@ export function Settings() {
         <Card>
           <CardHeader title="Copia de seguridad completa" icon={Save} description="Un archivo JSON con todos tus datos, incluidas las fotos." />
           <div className="flex flex-wrap gap-2 px-4 pb-5 sm:px-5">
-            <Button variant="primary" icon={Download} onClick={() => window.location.assign('/api/backup')}>
+            <Button variant="primary" icon={Download} onClick={() => void api.downloadBackup().catch((err) => handleSubmitError(err, () => {}, toast.error))}>
               Descargar copia
             </Button>
             <input ref={fileRef} type="file" accept="application/json,.json" className="hidden" onChange={(e) => void restoreFromFile(e.target.files?.[0])} aria-label="Archivo de copia" />
@@ -219,7 +227,7 @@ export function Settings() {
         <CardHeader
           title="Copias automáticas"
           icon={HardDrive}
-          description="El servidor guarda una copia diaria y otra antes de cada restauración o borrado (se conservan las últimas 30)."
+          description={IS_LOCAL ? 'La app guarda una copia diaria y otra antes de cada restauración o borrado (se conservan las últimas 10).' : 'El servidor guarda una copia diaria y otra antes de cada restauración o borrado (se conservan las últimas 30).'}
           action={
             <Button
               size="sm"
@@ -253,7 +261,7 @@ export function Settings() {
                 <ActionMenu
                   items={[
                     { label: 'Restaurar', icon: RotateCcw, onClick: () => void restoreSnapshot(s) },
-                    { label: 'Descargar', icon: Download, onClick: () => window.open(`/api/backups/${encodeURIComponent(s.name)}`, '_blank') },
+                    { label: 'Descargar', icon: Download, onClick: () => void api.downloadSnapshot(s.name).catch((err) => handleSubmitError(err, () => {}, toast.error)) },
                     { label: 'Eliminar', icon: Trash2, onClick: () => void deleteSnapshot(s), danger: true, separatorBefore: true },
                   ]}
                 />

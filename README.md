@@ -25,6 +25,18 @@ Todos los importes se manejan en **pesos argentinos (ARS)**.
 
 Extras: buscador global (<kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>K</kbd>), filtros por categoría y prioridad, ordenamiento por precio, historial de precios por producto, diseño responsive (celular y computadora), modo oscuro predeterminado.
 
+## Versión web (GitHub Pages)
+
+La app también se publica sola en GitHub Pages en cada push (`.github/workflows/pages.yml`), en
+`https://<usuario>.github.io/indoor/`. Esa versión no necesita servidor: **los datos se guardan en el navegador** de cada
+dispositivo (IndexedDB). Para pasar datos de un dispositivo a otro, o desde la versión con servidor, usá
+**Ajustes → Descargar copia** y después **Restaurar desde archivo** en el otro.
+
+Para activarla (una sola vez): el repositorio tiene que ser público (o tener GitHub Pro) y en
+**Settings → Pages → Build and deployment → Source** elegir **GitHub Actions**.
+
+Compilarla localmente: `VITE_STORAGE=local VITE_BASE=./ npm run build:web` (genera `dist-web/`).
+
 ## Requisitos
 
 - **Node.js 22.13 o superior** (usa la base de datos SQLite integrada en Node, sin dependencias nativas).
